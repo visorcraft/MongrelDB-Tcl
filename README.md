@@ -7,7 +7,7 @@
 <p align="center">
   <b>Pure Tcl HTTP client for MongrelDB - embedded+server database with SQL, vector search, full-text search, and AI-native retrieval.</b>
   <br />
-  Built on the Tcl 8.6+ standard library (<code>http</code>) plus <code>json</code> from <a href="https://core.tcl-lang.org/tcllib/">tcllib</a>. Requires <a href="https://core.tcl-lang.org/tcllib/">tcllib</a> for JSON support.
+  Built on the Tcl 8.6 and 9.x standard library (<code>http</code>) plus <code>json</code> from <a href="https://core.tcl-lang.org/tcllib/">tcllib</a>. Requires <a href="https://core.tcl-lang.org/tcllib/">tcllib</a> for JSON support.
 </p>
 
 <p align="center">
@@ -24,9 +24,9 @@
 
 ## Requirements
 
-- **Tcl 8.6 or newer** (uses `tailcall`, `try`/`trap`, and `dict`)
-- The standard `http` package (bundled with Tcl 8.6+)
-- [`tcllib`](https://core.tcl-lang.org/tcllib/) for the `json` package (the `json` package is part of tcllib, not the Tcl core). Install via your OS package manager (e.g. `apt-get install tcllib`), Homebrew (`brew install tcl-tcllib`), or `teacup install json`.
+- **Tcl 8.6 or 9.x** (uses `tailcall`, `try`/`trap`, and `dict`). The package requirement is `package require Tcl 8.6-`, which accepts 8.6 and any newer major, including 9.x. A bare `8.6` requirement allows only the 8.x line, so Tcl 9 reports `have 9.0.4, need 8.6`.
+- The standard `http` package (bundled with Tcl 8.6 and 9.x)
+- [`tcllib`](https://core.tcl-lang.org/tcllib/) for the `json` package (the `json` package is part of tcllib, not the Tcl core). Install via your OS package manager (e.g. `apt-get install tcllib`), Homebrew (`brew install tcl-tcllib`), or `teacup install json`. Tcl 9 needs **tcllib 2.0 or newer**. Ubuntu 24.04's tcllib 1.21 is major-locked to Tcl 8 (`package vsatisfies ... 8.4`) and does not load under Tcl 9.
 - A running [`mongreldb-server`](https://github.com/visorcraft/MongrelDB) daemon
 
 ## What It Provides
@@ -245,16 +245,19 @@ try {
 ## Building and testing
 
 ```sh
-# Verify the package loads
+# Verify the package loads (tclsh on 8.6, tclsh9.0 on Tcl 9)
 tclsh <<< 'lappend auto_path src; package require mongreldb; puts ok'
 
-# Run the offline wire-shape unit tests (no daemon needed)
+# Run the offline tests (no daemon needed)
 tclsh tests/wire_shape_test.tcl
+tclsh tests/durable_retrieve_test.tcl
 
 # Run the live integration suite. Set MONGRELDB_URL to use an already-running
 # daemon. Tests self-skip when no daemon is reachable.
 tclsh tests/live_test.tcl
 ```
+
+On Tcl 9, use `tclsh9.0` (or your build's `tclsh`) the same way, with tcllib 2.0+ on `auto_path`. See [Quickstart](docs/quickstart.md) for installing both interpreters on Ubuntu.
 
 Fetch a prebuilt server binary from the [MongrelDB releases](https://github.com/visorcraft/MongrelDB/releases):
 
@@ -294,7 +297,7 @@ Contributions are welcome. Please:
 
 1. Open an issue first for non-trivial changes.
 2. Add focused tests near your change - the suite must stay green.
-3. Keep the code pure Tcl 8.6+; the only external dependency allowed is `tcllib` (for the `json` package).
+3. Keep the code runnable on Tcl 8.6 and 9.x; the only external dependency allowed is `tcllib` (for the `json` package).
 4. Match the existing style: `mongreldb::` namespace, snake/camelCase commands.
 
 ## Related tools

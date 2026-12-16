@@ -248,10 +248,93 @@ test test_query_body {
 }
 
 # Table names with special characters must be percent-encoded in path segments.
+# Non-ASCII names are UTF-8 bytes (RFC 3986), not a single percent-encoded
+# code point, so Tcl 8.6 and Tcl 9 produce the same path.
 test test_segment_encoding {
     set encoded [mongreldb::_encodeSegment {a/b c}]
     check {[string first %2F $encoded] >= 0} "slash must be percent-encoded"
     check {[string first %20 $encoded] >= 0} "space must be percent-encoded"
+    set uni [mongreldb::_encodeSegment "caf\u00e9"]
+    check {$uni eq "caf%C3%A9"} "U+00E9 must be UTF-8 percent-encoding %C3%A9, got $uni"
+}
+
+# Leading zeros are decimal on both Tcl 8.6 and Tcl 9. Tcl 8.6's [expr]
+# would read 010 as octal 8 and reject 08.
+test test_decimal_integers_are_not_octal {
+    check {[mongreldb::_decimalWide 010] == 10} "010 must be decimal 10"
+    check {[mongreldb::_decimalWide 08] == 8} "08 must be decimal 8"
+    check {[mongreldb::_decimalWide -010] == -10} "-010 must be decimal -10"
+    check {[mongreldb::_jsonValue 010] eq 10} "json int 010"
+    check {[mongreldb::_jsonValue 08] eq 8} "json int 08"
+    check {[mongreldb::_jsonValue 42] eq 42} "json int 42"
+    check {[mongreldb::_flattenCells {010 08}] eq {[10,8]}} "cells with leading zeros"
+    set cols [list [dict create id 010 name id ty int64 primary_key 1 nullable 0]]
+    set body [mongreldb::_createTableBody t $cols]
+    check {[string first {"id":10} $body] >= 0} "column id 010 must emit 10"
+    check {[string first {"id":8,} $body] < 0} "column id 010 must not emit octal 8"
+}
+
+# JSON request bodies are UTF-8 bytes, and JSON responses are decoded as
+# UTF-8, including when the server omits a charset (http would otherwise
+# use iso8859-1).
+test test_utf8_http_roundtrip {
+    proc ::_utf8_accept {sock addr port} {
+        fconfigure $sock -translation binary -blocking 0 -buffering none
+        set ::_utf8_buf($sock) ""
+        fileevent $sock readable [list ::_utf8_read $sock]
+    }
+    proc ::_utf8_read {sock} {
+        if {[catch {eof $sock} gone] || $gone} {
+            catch {close $sock}
+            return
+        }
+        append ::_utf8_buf($sock) [read $sock]
+        set buf $::_utf8_buf($sock)
+        set sep [string first "\r\n\r\n" $buf]
+        if {$sep < 0} { return }
+        set header [string range $buf 0 [expr {$sep - 1}]]
+        set rest [string range $buf [expr {$sep + 4}] end]
+        set len 0
+        regexp -nocase {Content-Length: *([0-9]+)} $header -> len
+        if {[string length $rest] < $len} { return }
+        set ::_utf8_req_header $header
+        set ::_utf8_req_body [string range $rest 0 [expr {$len - 1}]]
+        if {$len == 0} { set ::_utf8_req_body "" }
+        set payload [encoding convertto utf-8 "{\"name\":\"caf\u00e9\"}"]
+        set n [string length $payload]
+        fconfigure $sock -blocking 1
+        puts -nonewline $sock "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: $n\r\nConnection: close\r\n\r\n"
+        puts -nonewline $sock $payload
+        flush $sock
+        close $sock
+    }
+
+    set srv [socket -server ::_utf8_accept -myaddr 127.0.0.1 0]
+    try {
+        set port [lindex [fconfigure $srv -sockname] 2]
+        set db [mongreldb::connect "http://127.0.0.1:$port" -timeout 5]
+
+        set ok [mongreldb::health $db]
+        check {$ok == 1} "GET health failed"
+        check {[string match "GET *" $::_utf8_req_header]} "health must be GET, got $::_utf8_req_header"
+        check {$::_utf8_req_body eq ""} "GET must not send a body"
+
+        set result [mongreldb::sql $db "caf\u00e9\u4e2d"]
+        check {[dict get $result name] eq "caf\u00e9"} \
+            "response was not decoded as UTF-8: [dict get $result name]"
+        set hex [string tolower [binary encode hex $::_utf8_req_body]]
+        check {[string match "POST *" $::_utf8_req_header]} "sql must be POST"
+        check {[string first c3a9 $hex] >= 0} "U+00E9 was not sent as UTF-8 c3 a9: $hex"
+        check {[string first e4b8ad $hex] >= 0} "U+4E2D was not sent as UTF-8 e4 b8 ad: $hex"
+        check {[string first e93f $hex] < 0} "non-latin1 character was replaced with ?: $hex"
+        mongreldb::close $db
+    } finally {
+        catch {close $srv}
+        foreach p {::_utf8_accept ::_utf8_read} {
+            if {[llength [info commands $p]]} { rename $p {} }
+        }
+        unset -nocomplain ::_utf8_buf ::_utf8_req_header ::_utf8_req_body
+    }
 }
 
 # condition() must build the right wire shape per kind.

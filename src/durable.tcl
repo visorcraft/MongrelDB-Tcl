@@ -146,10 +146,14 @@ proc ::mongreldb::queryStatusSerializationState {status} {
 proc ::mongreldb::retrieveText {db table embeddingColumn text {k 0} {deadlineMs 0} {maxWork 0}} {
     if {$table eq {}} { _error query {table is required} }
     if {$text eq {}} { _error query {text is required} }
-    set body "\{\"table\":\"[_jsonEscape $table]\",\"embedding_column\":[expr {wide($embeddingColumn)}],\"text\":\"[_jsonEscape $text]\""
-    if {$k > 0} { append body ",\"k\":[expr {wide($k)}]" }
-    if {$deadlineMs > 0} { append body ",\"deadline_ms\":[expr {wide($deadlineMs)}]" }
-    if {$maxWork > 0} { append body ",\"max_work\":[expr {wide($maxWork)}]" }
+    set embeddingColumn [_decimalWide $embeddingColumn]
+    set k [_decimalWide $k]
+    set deadlineMs [_decimalWide $deadlineMs]
+    set maxWork [_decimalWide $maxWork]
+    set body "\{\"table\":\"[_jsonEscape $table]\",\"embedding_column\":$embeddingColumn,\"text\":\"[_jsonEscape $text]\""
+    if {$k > 0} { append body ",\"k\":$k" }
+    if {$deadlineMs > 0} { append body ",\"deadline_ms\":$deadlineMs" }
+    if {$maxWork > 0} { append body ",\"max_work\":$maxWork" }
     append body "\}"
     set data [_post $db kit/retrieve_text $body]
     if {![dict exists $data hits]} {

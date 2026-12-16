@@ -13,24 +13,65 @@ permissions:
 
 jobs:
   build:
-    name: Build & test
+    name: Tcl ${{ matrix.name }}
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Distro Tcl 8.6 and its tcllib (1.21 on Ubuntu 24.04).
+          - name: "8.6"
+            tclsh: tclsh
+          # Tcl 9 is not an Ubuntu 24.04 apt package. Build 9.0.4 (the
+          # version in issue #1) and tcllib 2.0, which is the release
+          # whose json package accepts Tcl 9.
+          - name: "9.0.4"
+            tclsh: /opt/tcl9/bin/tclsh9.0
     env:
       SERVER_VERSION: '0.70.0'
       MONGRELDB_URL: http://127.0.0.1:8453
+      TCLSH: ${{ matrix.tclsh }}
     steps:
       - name: Checkout
         uses: actions/checkout@v5
 
-      - name: Install Tcl
+      - name: Install Tcl ${{ matrix.name }}
         run: |
+          set -eux
           sudo apt-get update
-          # tcllib provides the 'json' package that mongreldb.tcl requires.
-          sudo apt-get install -y --no-install-recommends tcl tcl-dev tcllib
+          if [ "${{ matrix.name }}" = "8.6" ]; then
+            # tcllib provides the 'json' package that mongreldb.tcl requires.
+            sudo apt-get install -y --no-install-recommends tcl tcl-dev tcllib
+          else
+            sudo apt-get install -y --no-install-recommends build-essential ca-certificates curl
+            curl -fsSL -o /tmp/tcl9.tar.gz https://github.com/tcltk/tcl/archive/refs/tags/core-9-0-4.tar.gz
+            tar -xzf /tmp/tcl9.tar.gz -C /tmp
+            cd /tmp/tcl-core-9-0-4/unix
+            ./configure --prefix=/opt/tcl9 --enable-shared --disable-zipfs
+            # The nested package configure runs the just-built tclsh, which
+            # needs the build-tree libtcl on LD_LIBRARY_PATH.
+            export LD_LIBRARY_PATH="$PWD${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+            make -j"$(nproc)"
+            sudo make install
+            curl -fsSL -o /tmp/tcllib.tar.gz https://github.com/tcltk/tcllib/archive/refs/tags/tcllib-2-0.tar.gz
+            tar -xzf /tmp/tcllib.tar.gz -C /tmp
+            cd /tmp/tcllib-tcllib-2-0
+            ./configure --prefix=/opt/tcl9 --with-tclsh=/opt/tcl9/bin/tclsh9.0
+            sudo make install
+          fi
+          "$TCLSH" << 'EOF'
+          puts "tcl [info patchlevel]"
+          puts "http [package require http]"
+          puts "json [package require json]"
+          EOF
 
       - name: Verify package loads
         run: |
-          tclsh <<< 'lappend auto_path src; package require mongreldb; puts "mongreldb [package present mongreldb] loaded"'
+          "$TCLSH" << 'EOF'
+          lappend auto_path src
+          package require mongreldb
+          puts "mongreldb [package present mongreldb] loaded on Tcl [info patchlevel]"
+          EOF
 
       - name: Cache mongreldb-server binary
         id: server-cache
@@ -65,19 +106,23 @@ jobs:
 
       - name: Run wire-shape unit tests (offline)
         run: |
-          tclsh tests/wire_shape_test.tcl
+          "$TCLSH" tests/wire_shape_test.tcl
+
+      - name: Run durable retrieve unit tests (offline)
+        run: |
+          "$TCLSH" tests/durable_retrieve_test.tcl
 
       - name: Run live integration tests
         env:
           MONGRELDB_URL: http://127.0.0.1:8453
         run: |
-          tclsh tests/live_test.tcl
+          "$TCLSH" tests/live_test.tcl
 
       - name: Run examples
         run: |
           for ex in examples/*.tcl; do
             echo "=== Running $ex ==="
-            tclsh "$ex"
+            "$TCLSH" "$ex"
             code=$?
             if [ $code -ne 0 ]; then echo "FAILED: $ex (exit $code)"; exit 1; fi
           done

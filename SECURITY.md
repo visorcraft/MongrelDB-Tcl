@@ -78,8 +78,8 @@ expose the daemon directly to a network.
 
 ## Dependency security
 
-The MongrelDB Tcl client depends only on Tcl 8.6+ and the `http` and `json`
-stdlib packages - no third-party Tcl extensions. Keep your Tcl interpreter
+The MongrelDB Tcl client depends only on Tcl 8.6 or 9.x and the `http` and `json`
+packages - no third-party Tcl extensions. Keep your Tcl interpreter
 patched via your system package manager. Report Tcl vulnerabilities through
 your distribution's security channel or GitHub's private vulnerability
 reporting flow below.

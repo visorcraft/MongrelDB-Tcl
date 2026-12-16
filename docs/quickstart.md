@@ -8,14 +8,35 @@ understanding a complete script.
 
 ## 1. Prerequisites
 
-You need Tcl 8.6+ and a `mongreldb-server` daemon.
+You need Tcl 8.6 or 9.x, tcllib (2.0 or newer on Tcl 9), and a `mongreldb-server` daemon.
 
 ### Install Tcl
 
-On Debian/Ubuntu:
+On Debian/Ubuntu, Tcl 8.6 and a matching tcllib:
 
 ```sh
-sudo apt install tcl tcl-dev
+sudo apt install tcl tcl-dev tcllib
+```
+
+Tcl 9 is not in Ubuntu 24.04's apt repositories. Build the 9.0 source
+release (the commands below install Tcl 9.0.4 and tcllib 2.0 under
+`/opt/tcl9`) or install a distro package such as `tcl9.0` where one
+exists. Ubuntu 24.04's tcllib 1.21 does not load on Tcl 9.
+
+```sh
+sudo apt install build-essential ca-certificates curl
+curl -fsSL -o /tmp/tcl9.tar.gz https://github.com/tcltk/tcl/archive/refs/tags/core-9-0-4.tar.gz
+tar -xzf /tmp/tcl9.tar.gz -C /tmp
+cd /tmp/tcl-core-9-0-4/unix
+./configure --prefix=/opt/tcl9 --enable-shared --disable-zipfs
+export LD_LIBRARY_PATH="$PWD${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+make -j"$(nproc)"
+sudo make install
+curl -fsSL -o /tmp/tcllib.tar.gz https://github.com/tcltk/tcllib/archive/refs/tags/tcllib-2-0.tar.gz
+tar -xzf /tmp/tcllib.tar.gz -C /tmp
+cd /tmp/tcllib-tcllib-2-0
+./configure --prefix=/opt/tcl9 --with-tclsh=/opt/tcl9/bin/tclsh9.0
+sudo make install
 ```
 
 On macOS:
@@ -27,7 +48,8 @@ brew install tcl-tk
 Verify:
 
 ```sh
-tclsh <<< 'puts [info patchlevel]'   # >= 8.6
+tclsh <<< 'puts [info patchlevel]'              # 8.6.x
+/opt/tcl9/bin/tclsh9.0 <<< 'puts [info patchlevel]'  # 9.x
 ```
 
 ### Install mongreldb-server

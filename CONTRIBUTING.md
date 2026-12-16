@@ -83,9 +83,13 @@ Live tests self-skip when no server is reachable.
 
 ### Tcl
 
-- **Version.** Tcl 8.6+. The `try`/`trap` control flow, `dict`, and the
-  `http`/`json` stdlib packages are required. Do not assume 8.7-only
-  features (`string insert`, `mymethod`) without a fallback.
+- **Version.** Tcl 8.6 and 9.x. The package requirement is
+  `package require Tcl 8.6-` (8.6 or any newer major). A bare `8.6`
+  requirement rejects Tcl 9. The `try`/`trap` control flow, `dict`, and
+  the `http` package are required, plus `json` from `tcllib` (2.0 or
+  newer when the interpreter is Tcl 9). Do not assume 8.7-only or
+  9-only features (`string insert`, `mymethod`, `encoding convertfrom
+  -profile`) without a fallback that still runs on 8.6.
 - **Dependencies.** Only the Tcl core and its bundled stdlib packages
   (`http`, `json`, `tls` if TLS is needed). Do not pull in `tcllib`
   extensions that are not in a default install. New third-party

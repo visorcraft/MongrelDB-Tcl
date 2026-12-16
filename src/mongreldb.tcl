@@ -1,9 +1,9 @@
 # mongreldb.tcl - Pure Tcl HTTP client for MongrelDB.
 #
 # Talks to a running mongreldb-server daemon's JSON API over the Kit
-# transaction, query, and SQL endpoints. Uses the Tcl 8.6+ core `http` package
-# plus the `json` package from `tcllib`, so the only external dependency is
-# `tcllib`.
+# transaction, query, and SQL endpoints. Uses the core `http` package
+# bundled with Tcl 8.6 and 9.x, plus the `json` package from `tcllib`.
+# The only external dependency is `tcllib` (2.0 or newer on Tcl 9).
 #
 # Usage:
 #   package require mongreldb
@@ -14,9 +14,12 @@
 # Licensing: MIT OR Apache-2.0.
 # SPDX-License-Identifier: MIT OR Apache-2.0
 
+# "8.6-" means 8.6 or any newer major, including 9.x. A bare "8.6"
+# requirement allows only the 8.x line, so Tcl 9.0.4 errors with
+# "have 9.0.4, need 8.6".
+package require Tcl 8.6-
 package require http
 package require json
-package require Tcl 8.6
 
 package provide mongreldb 0.70.0
 
@@ -70,10 +73,13 @@ proc ::mongreldb::_error {kind message {status 0} {code {}}} {
 # Percent-encode a single URL path segment so a table name containing '/',
 # '?', '#', or spaces cannot inject extra segments or break routing.
 proc ::mongreldb::_encodeSegment {seg} {
-    # Tcl's [http::formatQuery] percent-encodes, but also converts spaces to
-    # '+'. We want %20 for a path segment, so encode char by char.
+    # Percent-encode the UTF-8 bytes (RFC 3986). [http::formatQuery] also
+    # converts spaces to '+', which is wrong in a path segment.
+    # Encoding explicitly as utf-8 keeps Tcl 8.6 (often a legacy system
+    # encoding) and Tcl 9 (utf-8 by default) on the same bytes.
+    set bytes [encoding convertto utf-8 $seg]
     set out {}
-    foreach ch [split $seg {}] {
+    foreach ch [split $bytes {}] {
         scan $ch %c ord
         if {($ord >= 65 && $ord <= 90) || ($ord >= 97 && $ord <= 122) ||
             ($ord >= 48 && $ord <= 57) || $ord == 45 || $ord == 95 ||
@@ -94,6 +100,26 @@ proc ::mongreldb::_assertNoCrlf {value name} {
     if {[regexp {[\r\n]} $value]} {
         _error auth "auth $name must not contain CR or LF"
     }
+}
+
+# Decimal integer for JSON numbers. [scan %lld] is base 10 on Tcl 8.6 and
+# Tcl 9. [expr {wide()}] reads a leading zero as octal on 8.6 (and rejects
+# "08") and as decimal on 9, so the same cell would hit the wire differently.
+proc ::mongreldb::_decimalWide {v} {
+    if {![regexp {^-?[0-9]+$} $v] || [scan $v %lld n] != 1} {
+        _error query "expected an integer, got: $v"
+    }
+    return $n
+}
+
+# Decode an HTTP body as UTF-8. Tcl 9's default profile is strict and
+# [encoding convertfrom] has no -profile option on 8.6.
+proc ::mongreldb::_decodeUtf8 {bytes} {
+    if {$bytes eq {}} { return {} }
+    if {[package vsatisfies [package provide Tcl] 9.0-]} {
+        return [encoding convertfrom -profile replace utf-8 $bytes]
+    }
+    return [encoding convertfrom utf-8 $bytes]
 }
 
 # Escape a string for embedding into a JSON string literal.
@@ -119,7 +145,7 @@ proc ::mongreldb::_jsonEscape {s} {
 proc ::mongreldb::_jsonValue {v} {
     # Detect numbers (Tcl-native): integer or floating point.
     if {[regexp {^-?[0-9]+$} $v]} {
-        return [expr {wide($v)}]
+        return [_decimalWide $v]
     }
     if {[regexp {^-?[0-9]+\.[0-9]+([eE][-+]?[0-9]+)?$} $v]} {
         # Reject NaN/Inf which have no valid JSON representation.
@@ -140,7 +166,7 @@ proc ::mongreldb::_flattenCells {cells} {
     foreach {colId value} $cells {
         if {!$first} { append out "," }
         set first 0
-        append out [expr {wide($colId)}]
+        append out [_decimalWide $colId]
         append out ","
         append out [_jsonValue $value]
     }
@@ -237,15 +263,22 @@ proc ::mongreldb::_request {db method path {body {}}} {
 
     set query {}
     if {$body ne {}} {
-        set query $body
+        # Hand http a UTF-8 byte string. A binary socket write of the Tcl
+        # string would emit latin-1 code units, and on Tcl 9 a character
+        # above U+00FF is replaced with "?".
+        set query [encoding convertto utf-8 $body]
         lappend headers Content-Type {application/json}
     }
 
+    # -binary keeps the response bytes intact. http's default charset is
+    # iso8859-1 when Content-Type has no charset, which turns UTF-8 JSON
+    # into mojibake on both Tcl 8.6 and 9.
     set token [::http::geturl $url -method $method -headers $headers \
-                   -query $query -timeout [expr {[dict get $db timeout] * 1000}]]
+                   -query $query -binary 1 \
+                   -timeout [expr {[dict get $db timeout] * 1000}]]
 
     set status [::http::ncode $token]
-    set data [::http::data $token]
+    set raw [::http::data $token]
     set error [::http::error $token]
     ::http::cleanup $token
 
@@ -255,10 +288,11 @@ proc ::mongreldb::_request {db method path {body {}}} {
         _error network "network error: $error"
     }
 
-    # Cap the response body at 256 MB.
-    if {[string length $data] > $maxResponseBytes} {
+    # Cap the response body at 256 MB of wire bytes, before UTF-8 decoding.
+    if {[string length $raw] > $maxResponseBytes} {
         _error query "response body exceeds $maxResponseBytes bytes"
     }
+    set data [_decodeUtf8 $raw]
 
     if {$status < 200 || $status >= 300} {
         # Decode the daemon's error envelope if present.
@@ -333,7 +367,7 @@ proc ::mongreldb::earliestRetainedEpoch {db} {
 }
 
 proc ::mongreldb::setHistoryRetentionEpochs {db epochs} {
-    if {![string is integer -strict $epochs] || $epochs < 0} {
+    if {[catch {set epochs [_decimalWide $epochs]}] || $epochs < 0} {
         _error query "history retention epochs must be a non-negative integer"
     }
     _request $db PUT history/retention "\{\"history_retention_epochs\":$epochs\}"
@@ -365,7 +399,7 @@ proc ::mongreldb::_createTableBody {name columns {constraintsJson {}} {indexesJs
         if {!$first} { append body "," }
         set first 0
         append body "\{\"id\":"
-        append body [expr {wide([dict get $col id])}]
+        append body [_decimalWide [dict get $col id]]
         append body ",\"name\":\"[_jsonEscape [dict get $col name]]\""
         append body ",\"ty\":\"[_jsonEscape [dict get $col ty]]\""
         append body ",\"primary_key\":"
@@ -471,7 +505,7 @@ proc ::mongreldb::upsert {db table cells {updateCells {}} {idempotencyKey {}}} {
 
 # Delete a row by its internal row id.
 proc ::mongreldb::delete {db table rowId} {
-    set op "\{\"delete\":\{\"table\":\"[_jsonEscape $table]\",\"row_id\":[expr {wide($rowId)}]\}\}"
+    set op "\{\"delete\":\{\"table\":\"[_jsonEscape $table]\",\"row_id\":[_decimalWide $rowId]\}\}"
     tailcall _commit $db [list $op] {}
 }
 
@@ -534,7 +568,7 @@ proc ::mongreldb::_serializeInnerOp {kind inner} {
             return $s
         }
         delete {
-            return "\{\"table\":\"[_jsonEscape [dict get $inner table]]\",\"row_id\":[expr {wide([dict get $inner row_id])}]\}"
+            return "\{\"table\":\"[_jsonEscape [dict get $inner table]]\",\"row_id\":[_decimalWide [dict get $inner row_id]]\}"
         }
         delete_by_pk {
             return "\{\"table\":\"[_jsonEscape [dict get $inner table]]\",\"pk\":[_jsonValue [dict get $inner pk]]\}"
@@ -661,15 +695,17 @@ proc ::mongreldb::query {db table {conditions {}} {projection {}} {limit 0} {off
         foreach p $projection {
             if {!$first} { append body "," }
             set first 0
-            append body [expr {wide($p)}]
+            append body [_decimalWide $p]
         }
         append body "\]"
     }
+    set limit [_decimalWide $limit]
+    set offset [_decimalWide $offset]
     if {$limit > 0} {
-        append body ",\"limit\":[expr {wide($limit)}]"
+        append body ",\"limit\":$limit"
     }
     if {$offset != 0} {
-        append body ",\"offset\":[expr {wide($offset)}]"
+        append body ",\"offset\":$offset"
     }
     append body "\}"
     set data [_post $db kit/query $body]

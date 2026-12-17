@@ -21,7 +21,7 @@ package require Tcl 8.6-
 package require http
 package require json
 
-package provide mongreldb 0.70.0
+package provide mongreldb 0.70.1
 
 # Empty namespace eval to hold all commands. Every public command takes the
 # client handle (returned by connect) as its first argument.
@@ -254,7 +254,7 @@ proc ::mongreldb::_request {db method path {body {}}} {
     # header could follow a redirect to an attacker-controlled host), and set
     # the User-Agent.
     set oldAgent $::http::defaultCharset
-    ::http::config -useragent "mongreldb-tcl/0.70.0"
+    ::http::config -useragent "mongreldb-tcl/0.70.1"
 
     set headers [list Accept {application/json}]
     if {[dict get $db authHeader] ne {}} {

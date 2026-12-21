@@ -28,7 +28,7 @@ jobs:
           - name: "9.0.4"
             tclsh: /opt/tcl9/bin/tclsh9.0
     env:
-      SERVER_VERSION: '0.70.3'
+      SERVER_VERSION: '0.70.4'
       MONGRELDB_URL: http://127.0.0.1:8453
       TCLSH: ${{ matrix.tclsh }}
     steps:

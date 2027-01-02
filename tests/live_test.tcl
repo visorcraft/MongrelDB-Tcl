@@ -237,8 +237,12 @@ test test_delete_by_row_id {
     set cols [list [intCol 1 id 1]]
     freshTable tcl_delrow $cols
     mongreldb::put $::g_client tcl_delrow {1 7}
-    # First inserted row on a fresh table has internal row_id 1.
-    mongreldb::delete $::g_client tcl_delrow 1
+    set cond [mongreldb::condition pk [dict create value 7]]
+    set res [mongreldb::query $::g_client tcl_delrow [list $cond]]
+    set rows [dict get $res rows]
+    check {[llength $rows] == 1} "expected 1 row before delete, got [llength $rows]"
+    set rowId [dict get [lindex $rows 0] row_id]
+    mongreldb::delete $::g_client tcl_delrow $rowId
     set n [mongreldb::count $::g_client tcl_delrow]
     check {$n == 0} "expected 0 rows after delete by row id, got $n"
 }
